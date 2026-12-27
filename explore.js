@@ -145,6 +145,8 @@ function makeMap(cv){
     return missing;
   };
   M.draw = () => {
+    // a crosshair (not the open hand used for dragging) whenever a tap on the map picks or places something
+    { const tap = !!(XR.mode || XR.draw || (XR.te && XR.te.mode) || XR.dnMode); if (M.cv.dataset.tap !== String(tap)){ M.cv.dataset.tap = tap; M.cv.style.cursor = tap ? "crosshair" : ""; } }
     const [w, h] = M.size(), ctx = M.ctx; ctx.setTransform(M.dpr, 0, 0, M.dpr, 0, 0); ctx.fillStyle = "#0d1418"; ctx.fillRect(0, 0, w, h);
     const LY = XR.lay || {}, plainB = EX.base[XR.base].plain || LY.imagery === false, rot = M.rot || 0, Dg = Math.ceil(Math.hypot(w, h));
     let miss = 0; if (plainB){ ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, w, h); } else { ctx.save(); if (rot){ ctx.translate(w/2, h/2); ctx.rotate(rot); ctx.translate(-Dg/2, -Dg/2); miss = M.drawTiles(ctx, Dg, Dg, M.lat, M.lon, M.z, EX.base[XR.base]); } else miss = M.drawTiles(ctx, w, h, M.lat, M.lon, M.z, EX.base[XR.base]); ctx.restore(); }
@@ -156,12 +158,14 @@ function makeMap(cv){
     try { drawMapExtras(ctx, M, w, h); } catch(e){ console.warn(e); }
     try { typeof drawTraceEdit === "function" && drawTraceEdit(ctx, M, w, h); } catch(e){ console.warn(e); }
     XR._inRot = false; ctx.restore();
-    if (LY.legend !== false) try { drawLegendStack(ctx, w, h, LY.scale !== false || M.exporting); } catch(e){ console.warn(e); }
+    // keep the legend and scale bar clear of the map's own controls (base map, overlay, colour-by), whatever the screen width
+    let hB = h; if (!M.exporting) try { const ctl = document.querySelector("#app-explore .xmapctl"), cr = M.cv.getBoundingClientRect(); if (ctl && ctl.offsetParent && cr.height){ const r = ctl.getBoundingClientRect(); if (r.bottom > cr.top + h*.45 && r.top < cr.bottom && r.left < cr.left + 300 && r.right > cr.left) hB = Math.max(h*.45, r.top - cr.top - 2); } } catch(_){} if (!M.exporting && w < 640) hB = Math.min(hB, h - 18); // narrow maps: keep clear of the attribution line
+    if (LY.legend !== false) try { drawLegendStack(ctx, w, hB, LY.scale !== false || M.exporting); } catch(e){ console.warn(e); }
     if (M.exporting || FURN.north.map || rot) furnNorthCanvas(ctx, w - 30, M.exporting || innerWidth > 760 ? 34 : 120, rot);
     ctx.fillStyle = "rgba(0,0,0,.55)"; ctx.font = "11px Space Grotesk, sans-serif"; const at = EX.base[XR.base].attr + (XR.overlay && EX.over[XR.overlay] ? " · " + EX.over[XR.overlay].attr : "") + (XR.swipe && EX.base[XR.swipe.b] ? " | right: " + EX.base[XR.swipe.b].n : "") + " · rivers © OpenStreetMap contributors", tw = ctx.measureText(at).width; ctx.fillRect(w - tw - 10, h - 17, tw + 10, 17); ctx.fillStyle = "#ddd"; ctx.fillText(at, w - tw - 5, h - 5);
     // scale bar
     if (LY.scale === false && !M.exporting) return;
-    furnScaleCanvas(ctx, w, h, M.mpp());
+    furnScaleCanvas(ctx, w, hB, M.mpp());
   };
   // interaction: drag to pan, wheel / pinch to zoom, tap to pick
   let down = null, moved = 0, pinch = null;
@@ -228,6 +232,9 @@ function drawRiverLayers(ctx, M, w, h){
     for (const [q, t, c] of [[s0, "Source", "#4cd17a"], [s1, "Mouth", "#ff4d5e"]]){ ctx.beginPath(); ctx.arc(q[0], q[1], 7, 0, 7); ctx.fillStyle = c; ctx.fill(); ctx.strokeStyle = "#fff"; ctx.lineWidth = 2; ctx.stroke(); if (LY.labels === false) continue; ctx.fillStyle = "rgba(0,0,0,.7)"; const tw = ctx.measureText(t).width; ctx.fillRect(q[0] + 9, q[1] - 9, tw + 8, 16); ctx.fillStyle = "#fff"; ctx.fillText(t, q[0] + 13, q[1] + 3); }
     // position marker
     const p = pointAtKm(R, XR.pos), q = M.toScr(p[0], p[1]); if (LY.pos !== false){ ctx.beginPath(); ctx.arc(q[0], q[1], 9, 0, 7); ctx.strokeStyle = "#fff"; ctx.lineWidth = 3; ctx.stroke(); ctx.beginPath(); ctx.arc(q[0], q[1], 3, 0, 7); ctx.fillStyle = "#fff"; ctx.fill(); }
+    // hover position from a chart (follows the pointer along the profile without clicking)
+    if (XR.hov != null && !M.exporting){ const ph = pointAtKm(R, XR.hov), qh = M.toScr(ph[0], ph[1]); ctx.beginPath(); ctx.arc(qh[0], qh[1], 8, 0, 7); ctx.fillStyle = "rgba(255,196,0,.35)"; ctx.fill(); ctx.strokeStyle = "#ffc400"; ctx.lineWidth = 2.5; ctx.stroke(); ctx.beginPath(); ctx.arc(qh[0], qh[1], 2.5, 0, 7); ctx.fillStyle = "#111"; ctx.fill();
+      const t = nf(XR.hov, XR.hov < 10 ? 1 : 0) + " km"; ctx.font = "600 12px system-ui, sans-serif"; const tw = ctx.measureText(t).width; ctx.fillStyle = "rgba(0,0,0,.72)"; ctx.fillRect(qh[0] + 12, qh[1] - 22, tw + 10, 18); ctx.fillStyle = "#ffc400"; ctx.fillText(t, qh[0] + 17, qh[1] - 9); }
   }
   // a line being drawn by hand
   if (XR.draw && XR.draw.pts.length){ ctx.strokeStyle = "#ffd84a"; ctx.lineWidth = 3; ctx.setLineDash([8, 5]); ctx.beginPath(); XR.draw.pts.forEach((p, j) => { const q = M.toScr(p[0], p[1]); j ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1]); }); ctx.stroke(); ctx.setLineDash([]);
@@ -325,27 +332,44 @@ async function resolveSel(sel){
 function assembleMain(ways){
   // directed node graph (OSM waterways are drawn in the direction of flow)
   const main = ways.filter(w => w.role !== "side_stream" && w.role !== "tributary" && w.role !== "spring" || ways.every(v => v.role === "side_stream"));
-  const coord = new Map(), out = new Map(), indeg = new Map();
+  const coord = new Map(), out = new Map(), indeg = new Map(), add = (a, b) => { let o = out.get(a); if (!o) out.set(a, o = []); if (o.includes(b)) return; o.push(b); indeg.set(b, (indeg.get(b) || 0) + 1); };
   for (const w of main){ if (!w.nodes || w.nodes.length !== w.geom.length) w.nodes = w.geom.map(p => p[0].toFixed(7) + "," + p[1].toFixed(7));
     for (let i = 0; i < w.nodes.length; i++){ coord.set(w.nodes[i], w.geom[i]); if (!indeg.has(w.nodes[i])) indeg.set(w.nodes[i], 0); }
-    for (let i = 0; i + 1 < w.nodes.length; i++){ const a = w.nodes[i], b = w.nodes[i+1]; if (a === b) continue; let o = out.get(a); if (!o) out.set(a, o = []); o.push(b); indeg.set(b, (indeg.get(b) || 0) + 1); } }
+    for (let i = 0; i + 1 < w.nodes.length; i++){ const a = w.nodes[i], b = w.nodes[i+1]; if (a !== b) add(a, b); } }
+  const outdeg = n => (out.get(n) || []).length, len = (a, b) => hav(coord.get(a), coord.get(b));
+  let mapped = 0; for (const [a, os] of out) for (const b of os) mapped += len(a, b);
   // bridge small gaps in the mapping: link each dead end to the nearest start of another stretch within 3 km
-  { const outdeg = n => (out.get(n) || []).length, srcs = [...indeg].filter(([, d]) => d === 0).map(([n]) => n), sinks = [...coord.keys()].filter(n => !outdeg(n));
-    if (srcs.length > 1 && srcs.length < 3000) for (const s0 of sinks){ let best = null, bd = 3; const p = coord.get(s0); for (const t of srcs){ if (t === s0) continue; const d = hav(p, coord.get(t)); if (d < bd){ bd = d; best = t; } } if (best != null && bd > 0){ (out.get(s0) || out.set(s0, []).get(s0)).push(best); indeg.set(best, (indeg.get(best) || 0) + 1); } } }
-  // longest path in the DAG (Kahn order); falls back to undirected diameter if tagging has loops
-  const order = [], deg = new Map(indeg), q = [...deg].filter(([, d]) => d === 0).map(([n]) => n); while (q.length){ const n = q.pop(); order.push(n); for (const m of out.get(n) || []){ deg.set(m, deg.get(m) - 1); if (deg.get(m) === 0) q.push(m); } }
-  const best = new Map(), prev = new Map();
-  if (order.length >= .9*coord.size){
-    for (const n of order){ const bn = best.get(n) || 0; for (const m of out.get(n) || []){ const d = bn + hav(coord.get(n), coord.get(m)); if (d > (best.get(m) || 0)){ best.set(m, d); prev.set(m, n); } } }
-  } else { // undirected: two BFS passes for the diameter
-    const adj = new Map(); for (const [a, os] of out) for (const b of os){ (adj.get(a) || adj.set(a, []).get(a)).push(b); (adj.get(b) || adj.set(b, []).get(b)).push(a); }
-    const far = s => { const dist = new Map([[s, 0]]), pr = new Map(), qq = [s]; let f = s; for (let i = 0; i < qq.length; i++){ const n = qq[i]; for (const m of adj.get(n) || []) if (!dist.has(m)){ dist.set(m, dist.get(n) + hav(coord.get(n), coord.get(m))); pr.set(m, n); qq.push(m); if (dist.get(m) > dist.get(f)) f = m; } } return {f, dist, pr}; };
-    const a = far(coord.keys().next().value), b = far(a.f); for (const [k, v] of b.dist) best.set(k, v); for (const [k, v] of b.pr) prev.set(k, v);
-  }
-  let end = null, bd = -1; for (const [n, d] of best) if (d > bd){ bd = d; end = n; }
-  const path = []; for (let n = end; n != null; n = prev.get(n)) path.push(n); path.reverse();
-  const nodeIdx = new Map(path.map((n, i) => [n, i]));
-  return {pts: path.map(n => coord.get(n)), nodes: path, nodeIdx, coord, coordKeys: typeof path[0] === "string"};
+  { const srcs = [...indeg].filter(([, d]) => d === 0).map(([n]) => n), sinks = [...coord.keys()].filter(n => !outdeg(n));
+    if (srcs.length > 1 && srcs.length < 3000) for (const s0 of sinks){ let best = null, bd = 3; const p = coord.get(s0); for (const t of srcs){ if (t === s0) continue; const d = hav(p, coord.get(t)); if (d < bd){ bd = d; best = t; } } if (best != null && bd > 0) add(s0, best); } }
+  // longest downstream path; directed loops (braids mapped both ways, closed ways) are broken by dropping back edges, so nothing downstream of a loop is lost
+  const longest = () => {
+    const state = new Map(), keep = new Map(), starts = [...coord.keys()].sort((x, y) => (indeg.get(x) || 0) - (indeg.get(y) || 0));
+    for (const s of starts){ if (state.has(s)) continue; const stack = [[s, 0]]; state.set(s, 1);
+      while (stack.length){ const top = stack[stack.length - 1], n = top[0], os = out.get(n) || []; if (top[1] < os.length){ const m = os[top[1]++], st = state.get(m); if (st === 1) continue; let k = keep.get(n); if (!k) keep.set(n, k = []); k.push(m); if (!st){ state.set(m, 1); stack.push([m, 0]); } } else { state.set(n, 2); stack.pop(); } } }
+    const deg = new Map([...coord.keys()].map(n => [n, 0])); for (const [, os] of keep) for (const m of os) deg.set(m, deg.get(m) + 1);
+    const q = [...deg].filter(([, d]) => d === 0).map(([n]) => n), best = new Map(), prev = new Map();
+    while (q.length){ const n = q.pop(), bn = best.get(n) || 0; for (const m of keep.get(n) || []){ const d = bn + len(n, m); if (d > (best.get(m) || 0)){ best.set(m, d); prev.set(m, n); } deg.set(m, deg.get(m) - 1); if (!deg.get(m)) q.push(m); } }
+    let end = coord.keys().next().value, bd = -1; for (const [n, d] of best) if (d > bd){ bd = d; end = n; }
+    const path = []; for (let n = end; n != null; n = prev.get(n)) path.push(n); return {path: path.reverse(), L: Math.max(bd, 0)};
+  };
+  let P = longest(); const gaps = [];
+  // join larger gaps (reservoirs, unmapped stretches): continue past the mouth to the nearest unused start within 25 km, or before the source from the nearest unused end, while that adds real channel
+  for (let it = 0; it < 8; it++){ const on = new Set(P.path), head = P.path[0], tail = P.path[P.path.length - 1]; let cand = null;
+    for (const n of coord.keys()){ if (on.has(n)) continue;
+      if (!indeg.get(n)){ const d = hav(coord.get(tail), coord.get(n)); if (d < 25 && (!cand || d < cand.d)) cand = {d, a: tail, b: n}; }
+      if (!outdeg(n)){ const d = hav(coord.get(n), coord.get(head)); if (d < 25 && (!cand || d < cand.d)) cand = {d, a: n, b: head}; } }
+    if (!cand) break; add(cand.a, cand.b); const P2 = longest();
+    if (P2.L > P.L + 1.5*cand.d + .5){ P = P2; gaps.push({km: cand.d, at: coord.get(cand.a)}); } else { out.get(cand.a).pop(); indeg.set(cand.b, indeg.get(cand.b) - 1); break; } }
+  // last resort when flow directions are mostly inconsistent: longest undirected path within the largest connected piece
+  if (P.L < .5*mapped){ const adj = new Map(), lk = (a, b) => (adj.get(a) || adj.set(a, []).get(a)).push(b); for (const [a, os] of out) for (const b of os){ lk(a, b); lk(b, a); }
+    const comp = new Map(); let bestC = null, bestL = -1;
+    for (const s of coord.keys()){ if (comp.has(s)) continue; const id = s, qq = [s]; comp.set(s, id); let Lc = 0; for (let i = 0; i < qq.length; i++) for (const m of adj.get(qq[i]) || []){ Lc += len(qq[i], m)/2; if (!comp.has(m)){ comp.set(m, id); qq.push(m); } } if (Lc > bestL){ bestL = Lc; bestC = s; } }
+    const far = s => { const dist = new Map([[s, 0]]), pr = new Map(), qq = [s]; let f = s; for (let i = 0; i < qq.length; i++){ const n = qq[i]; for (const m of adj.get(n) || []) if (!dist.has(m)){ dist.set(m, dist.get(n) + len(n, m)); pr.set(m, n); qq.push(m); if (dist.get(m) > dist.get(f)) f = m; } } return {f, dist, pr}; };
+    const a = far(bestC), b = far(a.f); if (b.dist.get(b.f) > 1.3*P.L){ let path = []; for (let n = b.f; n != null; n = b.pr.get(n)) path.push(n);
+      let fw = 0; for (let i = 0; i + 1 < path.length; i++){ if ((out.get(path[i]) || []).includes(path[i+1])) fw++; else if ((out.get(path[i+1]) || []).includes(path[i])) fw--; } if (fw < 0) path.reverse();
+      P = {path, L: b.dist.get(b.f)}; } }
+  const path = P.path, nodeIdx = new Map(path.map((n, i) => [n, i]));
+  return {pts: path.map(n => coord.get(n)), nodes: path, nodeIdx, coord, coordKeys: typeof path[0] === "string", gaps, mapped, cover: mapped ? Math.min(1, P.L/mapped) : 1};
 }
 async function loadRiver(sel0){
   XR.river = null; XR.sel = null; XR.range = null; XR.preview = null; renderX(); xstatus("Finding the river in OpenStreetMap…", "busy"); stepReset(); stepStart("find", sel0.name);
@@ -373,6 +397,7 @@ async function loadRiverInner(sel0, tok){
   const name = (relTag && relTag.tags && (relTag.tags["name:en"] || relTag.tags.name)) || sel.name || sel.display_name.split(",")[0];
   const R = {name, osm: isRel ? "relation/" + sel.osm_id : sel0.osm_type + "/" + sel0.osm_id, wikidata: relTag && relTag.tags && relTag.tags.wikidata, main: A.pts, cum: withCum(A.pts), side: [], tribs: [], dams: [], prof: null, reaches: null, wd: null, nodeIdx: A.nodeIdx};
   R.L = R.cum[R.cum.length - 1]; R.mainNodes = A.nodes;
+  R.traceGaps = A.gaps; R.traceCover = A.cover; R.mappedKm = A.mapped;
   // speed: read the elevation profile at the same time as the tributary request (it only needs the course)
   stepStart("elev", km(R.L)); const profP = loadProfile(R, null, true).then(p => { stepDone("elev", `${nf(p.drop)} m fall`); if (XR.river === R && tok === XR.loadTok){ buildReaches(R); renderX(); } return p; }, e => { console.warn("profile", e); return Promise.reject(e); }); profP.catch(() => {});
   // speed: the river is usable straight away; tributaries and dams are added when their (slower) request answers
@@ -380,7 +405,7 @@ async function loadRiverInner(sel0, tok){
   XR.river = R; XR.preview = null; XR.pos = 0; XR.sel = null; XR.reachKm = 0; buildReaches(R); xmap.fit(R.main); renderX();
   stepStart("facts"); actSet("wd", "Loading river facts from Wikidata…"); const wdP = loadWikidata(R).finally(() => actEnd("wd")).then(() => { stepDone("facts", R.wd ? "Wikidata" : "none listed"); if (XR.river === R) renderX(); }).catch(e => { console.warn("wikidata", e); stepDone("facts", "unavailable"); });
   // tributaries, distributaries and dams: a second, separate request so a slow answer can't lose the river itself
-  xstatus(`Course loaded (${memberWays.length} pieces). Finding tributaries and dams…`, "busy"); stepDone("course", `${memberWays.length} pieces`); stepStart("tribs");
+  xstatus(`Course loaded (${memberWays.length} pieces). Finding tributaries and dams…`, "busy"); stepDone("course", `${memberWays.length} pieces${A.gaps.length ? `, ${A.gaps.length} gap${A.gaps.length > 1 ? "s" : ""} joined (${A.gaps.map(g => nf(g.km, 1) + " km").join(", ")})` : ""}${A.cover < .7 ? ` · trace covers ${nf(100*A.cover, 0)} % of the mapped channel` : ""}`); stepStart("tribs");
   let around = {elements: []};
   try { around = await overpass(aroundQuery(isRel ? `${relSet(sel.osm_id)}way(r.rr)->.w;` : `way(id:${memberWays.map(w => w.id).join(",")})->.w;`)); } catch(e){ console.warn(e); xstatus("Tributaries could not be loaded (" + esc(e.message) + "); showing the river alone.", "err"); }
   chk(); const tribWays = (around.elements || []).filter(e => e.type === "way" && e.geometry && e.nodes && !roles.has(e.id) && !(e.tags && /dam|weir/.test(e.tags.waterway || "")));
@@ -573,6 +598,11 @@ function svgChart(el, spec){
   s += `<rect x="${m.l}" y="${m.t}" width="${pw}" height="${ph}" fill="transparent" class="hit"/></svg>`;
   el.innerHTML = s;
   const hit = el.querySelector(".hit"); if (hit && spec.onPick) hit.addEventListener("click", e => { const r = el.querySelector("svg").getBoundingClientRect(); spec.onPick(x0 + (e.clientX - r.left - m.l)/pw*(x1 - x0)); });
+  // hovering a chart that runs along the river moves a marker on the map (no click needed); clicking still sets the position
+  if (hit && spec.onPick && /^Distance from source \(km\)/.test(spec.xlab || "") && spec.hover !== false){ const svg = el.querySelector("svg"), ln = document.createElementNS("http://www.w3.org/2000/svg", "line"); ln.setAttribute("class", "hov"); ln.setAttribute("y1", m.t); ln.setAttribute("y2", m.t + ph); ln.style.display = "none"; svg.insertBefore(ln, hit);
+    const kAt = e => { const r = svg.getBoundingClientRect(), sx = (e.clientX - r.left)*(svg.viewBox && svg.viewBox.baseVal && svg.viewBox.baseVal.width ? svg.viewBox.baseVal.width/r.width : 1); return {k: x0 + (sx - m.l)/pw*(x1 - x0), sx}; };
+    hit.addEventListener("pointermove", e => { if (e.pointerType === "touch") return; const {k, sx} = kAt(e); if (!XR.river || k < 0 || k > XR.river.L + 1e-9){ XR.hov = null; ln.style.display = "none"; } else { XR.hov = k; ln.setAttribute("x1", sx); ln.setAttribute("x2", sx); ln.style.display = ""; } xmap.req(); });
+    hit.addEventListener("pointerleave", () => { XR.hov = null; ln.style.display = "none"; xmap.req(); }); }
 }
 
 /* ---------- UI ---------- */

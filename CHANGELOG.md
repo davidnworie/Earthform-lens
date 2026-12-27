@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-12-27 — Fixes from user testing (18 Dec 2026)
+- **Trace: source and mouth on a tiny fragment (Strawberry River, Utah).** When the mapped river had a loop, the old fallback started from whichever piece of channel came first in the data, sometimes a stray 100 m fragment. The main stem is now found by breaking loops while keeping flow direction, always on the longest connected channel. Gaps up to 25 km (reservoirs, unmapped stretches) are joined only when they add real channel; joined gaps and low coverage are reported in the step list and as batch flags.
+- **Floodplain: flood height rises downstream.** The new default, *Rises downstream with drainage area*, scales the flood height with drainage area (h = h_downstream × (A/A_downstream)^0.3, at least 15 % of h_downstream). It uses Catchment drainage area when available (steps at tributaries), otherwise Hack's law. *Same height everywhere* is still available.
+- **Floodplain: quick-look flood extent.** A mapped flood polygon (height above the nearest channel point, connected to the channel), shown in blue on the map, with its area and a GeoJSON download. Not a regulatory flood map.
+- **Profile hover.** Moving the pointer over any along-river chart shows a marker and its distance on the map; clicking still sets the position.
+- **Map shows only the open tool's results.** Catchment, drainage-network and channel-network layers appear only on their own tabs unless *Keep results from other tools on the map* is ticked in Layers.
+- **Tool tabs grouped by purpose** (Overview; Along the river; Valley and basin; Deltas and fans; Process and change; Compare and export), with a one-line description of the open tool.
+- **Pick on map and other tap modes** use a crosshair cursor instead of the open hand used for dragging.
+- **Legend and scale bar** stay clear of the map's base-map, overlay and colour-by menus on every screen width; the tile-loading indicator no longer hides behind the tool chips.
+
 ## 2026-11-25 (evening) — Fixes from the technical and scientific review (phase 1)
 - **Statistics.** The classifier no longer leaks test data into training: standardisation (and log transforms) are fitted inside each training fold; folds are stratified by group, and rivers sharing a basin are held out together. Constant features are dropped with a note; near-perfect separation and n < 30 are flagged. With 3+ groups a Kruskal–Wallis test and Holm-adjusted pairwise Mann–Whitney tests (with Cliff's δ) are shown, with a note on multiple testing and basin non-independence.
 - **Long profile.** The mouth is always the last sample. Samples with no elevation data are flagged, counted and listed (warning above 5 %); the CSV now has raw, despiked, smoothed and conditioned elevation, residual, slope, no-data and spike flags, DEM, vertical datum and conditioning method. The stats say the surface is terrain, not the channel bed.

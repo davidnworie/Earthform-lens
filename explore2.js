@@ -160,6 +160,10 @@ async function runFloodplain(R, k0, k1){
   for (let b = 0; b < keys.length; b += 8){ await Promise.all(keys.slice(b, b + 8).map(k => { const [x, y] = k.split("/").map(Number); return demTile(z, x, y).then(() => done++); })); xstatus(`Floodplain: reading terrain ${Math.round(done/keys.length*100)}%…`, "busy"); }
   const tiles = new Map(); for (const k of keys){ const [x, y] = k.split("/").map(Number); tiles.set(k, await demTile(z, x, y)); }
   const elev = (lat, lon) => { const X = lon2x(lon, z), Y = lat2y(lat, z), t = tiles.get(Math.floor(X/256) + "/" + Math.floor(Y/256)); if (!t) return NaN; return t[(Math.floor(Y) & 255)*256 + (Math.floor(X) & 255)]; };
+  // flood height along the river: constant, or scaled with drainage area so it rises downstream (more flow after each tributary)
+  const mode = XR.fpMode || "scaled", bExp = Number.isFinite(XR.fpB) ? XR.fpB : .3, pr0 = R.prof, haveA = !!(pr0 && pr0.A && pr0.A.some(a => a > 0));
+  const areaAt = k => { if (haveA){ const i = clamp(Math.round(k/pr0.step), 0, pr0.A.length - 1); return Math.max(pr0.A[i], 1e-6); } return Math.pow(Math.max(k, .02*R.L, .5), 1.7); }; // Hack's law (A ∝ L^1.7) when no catchment has been run
+  const aRef = areaAt(k1), hAt = k => mode === "const" ? hFP : Math.max(.15*hFP, hFP*Math.pow(areaAt(k)/aRef, bExp));
   const secs = [];
   for (const k of pts){
     const p = pointAtKm(R, k), q = pointAtKm(R, Math.min(R.L, k + .5)), pq = pointAtKm(R, Math.max(0, k - .5)), kx = Math.cos(p[0]*D2R)*111, ky = 111;
@@ -167,13 +171,15 @@ async function runFloodplain(R, k0, k1){
     const at = d => elev(p[0] + ny*d/ky, p[1] + nx*d/kx);
     let z0 = Infinity; for (let d = -3*stepKm; d <= 3*stepKm; d += stepKm) z0 = Math.min(z0, at(d)); if (!Number.isFinite(z0)) continue;
     const reach = (sgn, H) => { let d = 0, miss = 0; while (d < half){ const v = at(sgn*(d + stepKm)); if (!(v <= z0 + H)){ if (++miss >= 2) break; } else miss = 0; d += stepKm; } return {d: Math.max(0, d - miss*stepKm), capped: d >= half}; };
-    const l = reach(-1, hFP), r = reach(1, hFP), lv = reach(-1, 4*hFP), rv = reach(1, 4*hFP), gp = d => [p[0] + ny*d/ky, p[1] + nx*d/kx];
+    const hk = hAt(k), l = reach(-1, hk), r = reach(1, hk), lv = reach(-1, 4*hk), rv = reach(1, 4*hk), gp = d => [p[0] + ny*d/ky, p[1] + nx*d/kx];
     const st2 = Math.max(stepKm, 2*half/300), pd = [], pz = []; for (let d = -half; d <= half + 1e-9; d += st2){ const v = at(d); if (Number.isFinite(v)){ pd.push(Math.round(d*1000)); pz.push(v); } }
-    secs.push({km: k, z0, fp: (l.d + r.d)*1000, valley: (lv.d + rv.d)*1000, capped: l.capped || r.capped, asym: (l.d - r.d)/Math.max(1e-6, l.d + r.d), ends: [gp(-l.d), gp(r.d)], vends: [gp(-lv.d), gp(rv.d)], prof: {d: pd, z: pz}});
+    secs.push({km: k, z0, fp: (l.d + r.d)*1000, valley: (lv.d + rv.d)*1000, capped: l.capped || r.capped, h: hk, asym: (l.d - r.d)/Math.max(1e-6, l.d + r.d), ends: [gp(-l.d), gp(r.d)], vends: [gp(-lv.d), gp(rv.d)], prof: {d: pd, z: pz}});
   }
-  R.fp = {k0, k1, secs, h: hFP, z, cell, half}; fpReaches(R);
-  classifyZones(R); renderX();
-  xstatus(`Floodplain measured at ${secs.length} cross-sections (terrain cells ≈ ${nf(cell)} m, flood height ${hFP} m above the channel).`, "ok");
+  xstatus("Floodplain: mapping the flood extent…", "busy"); await new Promise(r => setTimeout(r, 0));
+  let flood = null; try { flood = floodMap(R, k0, k1, z, tiles, cell, half, hAt); } catch(e){ console.warn("flood map", e); }
+  R.fp = {k0, k1, secs, h: hFP, z, cell, half, mode, b: bExp, area: haveA ? "catchment" : "hack", hUp: hAt(k0), hDown: hAt(k1), flood}; fpReaches(R);
+  classifyZones(R); renderX(); xmap.req();
+  xstatus(`Floodplain measured at ${secs.length} cross-sections (terrain cells ≈ ${nf(cell)} m). Flood height ${mode === "const" ? hFP + " m everywhere" : `${nf(hAt(k0), 1)} m upstream rising to ${nf(hAt(k1), 1)} m downstream`}${flood ? `; flood extent ${nf(flood.areaKm2, flood.areaKm2 < 10 ? 1 : 0)} km² mapped` : ""}.`, "ok");
 }
 function fpReaches(R){
   const fp = R.fp; if (!fp) return; const secs = fp.secs, cell = fp.cell;
@@ -306,7 +312,7 @@ function renderModules(){
   $("xBasinStats").innerHTML = B ? kv([["Catchment area", nf(B.area) + " km²"], R.wd && R.wd.area ? ["Wikidata basin area", nf(R.wd.area) + " km²"] : null, ["Relief", nf(B.relief) + " m"], ["Highest / lowest", `${nf(B.zmax)} / ${nf(B.zmin)} m`], ["Hypsometric integral", nf(B.HI, 2)], ["Basin length", km(B.Lb)], ["Relief ratio", nf(B.reliefRatio, 4)], ["Elongation ratio", nf(B.Re, 2)], ["Terrain cells", `≈ ${nf(B.cellKm*1000)} m (z${B.g.z})`]]) + (B.clipped ? `<p class="warn">The catchment reaches the edge of the terrain window: area may be underestimated.</p>` : "") +
     `<p class="note">Hypsometric integral: ${B.HI > .6 ? "high (above 0.6): a young, little-eroded landscape" : B.HI < .35 ? "low (below 0.35): a mature, deeply eroded landscape" : "intermediate (0.35–0.6): an equilibrium-stage landscape"} (Strahler 1952).</p>` : "";
   // 5. floodplain
-  const fp = R.fp; $("xFpStats").innerHTML = fp ? kv([["Cross-sections", String(fp.secs.length)], ["Median floodplain width", nf(median(fp.secs.map(s => s.fp))) + " m"], ["Median valley-floor width", nf(median(fp.secs.map(s => s.valley))) + " m"], ["Flood height used", fp.h + " m above channel"], ["Terrain cells", "≈ " + nf(fp.cell) + " m"], ["Sections at search limit", nf(fp.secs.filter(s => s.capped).length/fp.secs.length*100) + "%"]]) +
+  const fp = R.fp; if ($("xFpGeo")) $("xFpGeo").disabled = !(fp && fp.flood); $("xFpStats").innerHTML = fp ? kv([["Cross-sections", String(fp.secs.length)], ["Median floodplain width", nf(median(fp.secs.map(s => s.fp))) + " m"], ["Median valley-floor width", nf(median(fp.secs.map(s => s.valley))) + " m"], ["Flood height used", fp.mode === "scaled" ? `${nf(fp.hUp, 1)} m (upstream end) to ${nf(fp.hDown, 1)} m (downstream end), ∝ drainage area^${fp.b} (${fp.area === "catchment" ? "area from Catchment" : "area estimated from distance (Hack's law); run Catchment for steps at tributaries"})` : fp.h + " m above channel everywhere"], ...(fp.flood ? [["Flood extent (quick look)", nf(fp.flood.areaKm2, fp.flood.areaKm2 < 10 ? 2 : 0) + " km²"]] : []), ["Terrain cells", "≈ " + nf(fp.cell) + " m"], ["Sections at search limit", nf(fp.secs.filter(s => s.capped).length/fp.secs.length*100) + "%"]]) +
     `<div class="scroll"><table class="grid"><tr><th>Reach</th><th>floodplain</th><th>valley</th><th>channel</th><th>confinement</th><th>class</th></tr>${(R.reaches || []).filter(r => r.fpW != null).map(r => `<tr data-k="${(r.k0 + r.k1)/2}"><td>${r.i + 1}</td><td>${nf(r.fpW)} m</td><td>${nf(r.valleyW)} m</td><td>${r.width && Number.isFinite(r.width.med) ? nf(r.width.med) + " m" : "–"}</td><td>${nf(r.confine, 1)}</td><td>${esc(r.confClass || "")}</td></tr>`).join("")}</table></div>` : "";
   // 6. delta
   const dl = R.delta || analyzeDeltaX(R); $("xDeltaStats").innerHTML = !dl ? "" : dl.single ? `<p class="note">The mapped river ends in a single mouth${dl.mouths ? "" : " (no mouths found near the end)"}: no delta distributary network in OpenStreetMap. Distributaries that leave the river: ${R.tribs.filter(t => t.distributary).length}.</p>` :
@@ -380,7 +386,10 @@ function compareCharts(){
   document.querySelectorAll('[data-show="basin"]').forEach(b => b.onchange = e => { XR.showBasin = e.target.checked; document.querySelectorAll('[data-show="basin"]').forEach(c => c.checked = XR.showBasin); xmap.req(); });
   $("xGeoFile") && ($("xGeoFile").onchange = e => { const f = e.target.files[0]; e.target.value = ""; if (f) importGeoJSON(f, false); });
   $("xGeoCmp") && ($("xGeoCmp").onchange = e => { const f = e.target.files[0]; e.target.value = ""; if (f) importGeoJSON(f, true); });
-  $("xFpRun") && ($("xFpRun").onclick = () => { const s = selRange(); XR.fpH = Math.max(.5, +$("xFpH").value || 5); runFloodplain(s.R, s.k0, s.k1).catch(e => { console.error(e); xstatus("Floodplain: " + esc(e.message), "err"); }); });
+  if ($("xFpMode")){ $("xFpMode").value = XR.fpMode || "scaled"; $("xFpB").value = Number.isFinite(XR.fpB) ? XR.fpB : .3; const syncB = () => document.querySelectorAll(".fpb,.fpsub").forEach(e => e.style.display = $("xFpMode").value === "scaled" ? "" : "none"); syncB(); $("xFpMode").onchange = syncB;
+    $("xFpShow").checked = XR.fpShowFlood !== false; $("xFpShow").onchange = e => { XR.fpShowFlood = e.target.checked; xmap.req(); };
+    const gb = $("xFpGeo"); gb.disabled = !(XR.river && XR.river.fp && XR.river.fp.flood); gb.onclick = () => { const R = XR.river, g = R && floodGeoJSON(R); if (g) save(R.name.replace(/[^\w]+/g, "_") + "_flood_extent.geojson", JSON.stringify(g)); }; }
+  $("xFpRun") && ($("xFpRun").onclick = () => { const s = selRange(); XR.fpH = Math.max(.5, +$("xFpH").value || 5); XR.fpMode = $("xFpMode") ? $("xFpMode").value : "scaled"; XR.fpB = clamp(+($("xFpB") && $("xFpB").value) || .3, 0, 1); runFloodplain(s.R, s.k0, s.k1).catch(e => { console.error(e); xstatus("Floodplain: " + esc(e.message), "err"); }); });
   $("xTimeLoad") && ($("xTimeLoad").onclick = async () => { try { const L = await loadWayback(); const opt = L.map(r => `<option value="${esc(r.id)}">${esc(r.date)}</option>`).join(""); $("xWbA").innerHTML = opt; $("xWbB").innerHTML = opt; $("xWbA").value = L[0].id; $("xWbB").value = L[L.length - 1].id; $("xTimeGo").disabled = false; xstatus(`${L.length} archived imagery dates available (${L[0].date} to ${L[L.length - 1].date}).`, "ok"); } catch(e){ xstatus("Wayback archive: " + esc(e.message), "err"); } });
   $("xTimeGo") && ($("xTimeGo").onclick = () => runTemporal().catch(e => { console.error(e); xstatus("Time: " + esc(e.message), "err"); }));
   $("xTimeMouth") && ($("xTimeMouth").onclick = () => { if (XR.river){ flyTo(XR.river.L, 11); toast("Map centred on the mouth: now compare dates"); } });
@@ -453,4 +462,50 @@ function userRows(){ return [
 function renderUserLayers(){
   const el = $("xUserStats"), R = XR.river; if (!el) return; const U = R && R.user;
   el.innerHTML = U ? `<h4>Measured layers in ${esc(R.osm.slice(5))}</h4>${kv(userRows().map(([n, f]) => [n, f(U)]).filter(r => r[1] != null))}<p class="note">Values computed from your uploaded geometry only (spherical approximations, not survey grade); missing roles are left out, never synthesised.</p>` : "";
+}
+
+/* quick-look flood extent: height above the nearest channel point (HAND-style), flood height varying along the river, kept only where connected to the channel */
+function floodMap(R, k0, k1, z, tiles, cell, half, hAt){
+  const pts = []; for (let k = k0; k <= k1 + 1e-9; k += Math.max(cell/2000, (k1 - k0)/20000)) pts.push(k);
+  const P = pts.map(k => { const p = pointAtKm(R, k); return [lon2x(p[1], z), lat2y(p[0], z)]; }), padPx = half*1000/cell;
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const [x, y] of P){ x0 = Math.min(x0, x - padPx); x1 = Math.max(x1, x + padPx); y0 = Math.min(y0, y - padPx); y1 = Math.max(y1, y + padPx); }
+  let st = 1; while (((x1 - x0)/st)*((y1 - y0)/st) > 2.5e6) st++;
+  const W = Math.ceil((x1 - x0)/st) + 1, H = Math.ceil((y1 - y0)/st) + 1, N = W*H, dem = new Float32Array(N).fill(NaN);
+  for (let j = 0; j < H; j++){ const Y = Math.floor(y0 + j*st), ty = Math.floor(Y/256), ry = (Y & 255)*256; for (let i = 0; i < W; i++){ const X = Math.floor(x0 + i*st), t = tiles.get(Math.floor(X/256) + "/" + ty); if (t) dem[j*W + i] = t[ry + (X & 255)]; } }
+  // channel cells: elevation = local minimum, never rising downstream
+  const own = new Int32Array(N).fill(-1), dist = new Float32Array(N).fill(Infinity), q = new Int32Array(N); let qh = 0, qt = 0; const zc = [], hk = [];
+  let zrun = Infinity; for (let n = 0; n < P.length; n++){ const ci = Math.round((P[n][0] - x0)/st), cj = Math.round((P[n][1] - y0)/st); let zm = Infinity; for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++){ const ii = ci + di, jj = cj + dj; if (ii >= 0 && jj >= 0 && ii < W && jj < H){ const v = dem[jj*W + ii]; if (v < zm) zm = v; } }
+    if (Number.isFinite(zm)) zrun = Math.min(zrun, zm); zc.push(zrun); hk.push(hAt(pts[n])); if (ci < 0 || cj < 0 || ci >= W || cj >= H) continue; const c = cj*W + ci; if (own[c] < 0){ own[c] = n; dist[c] = 0; q[qt++] = c; } }
+  for (let n = zc.length - 2; n >= 0; n--) if (!Number.isFinite(zc[n])) zc[n] = zc[n + 1];
+  // nearest channel point for every cell within the corridor (breadth-first, chamfer distance)
+  const maxD = padPx/st;
+  while (qh < qt){ const c = q[qh++], i = c % W, j = (c - i)/W, d0 = dist[c]; for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++){ if (!di && !dj) continue; const ii = i + di, jj = j + dj; if (ii < 0 || jj < 0 || ii >= W || jj >= H) continue; const n = jj*W + ii, d = d0 + (di && dj ? 1.4142 : 1); if (d < dist[n] && d <= maxD){ const first = dist[n] === Infinity; dist[n] = d; own[n] = own[c]; if (first) q[qt++] = n; } } }
+  // flooded = at most the local flood height above its channel point, and connected to the channel through flooded cells
+  const wet = new Uint8Array(N); for (let c = 0; c < N; c++){ const o = own[c]; if (o >= 0 && dem[c] - zc[o] <= hk[o]) wet[c] = 1; }
+  const mask = new Uint8Array(N); qh = qt = 0; for (let c = 0; c < N; c++) if (dist[c] === 0 && wet[c]){ mask[c] = 1; q[qt++] = c; }
+  while (qh < qt){ const c = q[qh++], i = c % W, j = (c - i)/W; for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++){ const ii = i + di, jj = j + dj; if (ii < 0 || jj < 0 || ii >= W || jj >= H) continue; const n = jj*W + ii; if (wet[n] && !mask[n]){ mask[n] = 1; q[qt++] = n; } } }
+  let cnt = 0; for (let c = 0; c < N; c++) cnt += mask[c]; const cellM = cell*st;
+  return {z, x0, y0, st, W, H, mask, cellM, areaKm2: cnt*cellM*cellM/1e6, cv: null};
+}
+function floodCanvas(F){ if (F.cv) return F.cv; const cv = document.createElement("canvas"); cv.width = F.W; cv.height = F.H; const c = cv.getContext("2d"), im = c.createImageData(F.W, F.H);
+  for (let k = 0; k < F.mask.length; k++) if (F.mask[k]){ im.data[4*k] = 40; im.data[4*k + 1] = 140; im.data[4*k + 2] = 255; im.data[4*k + 3] = 120; }
+  c.putImageData(im, 0, 0); return F.cv = cv; }
+function drawFloodOnMap(ctx, M, w, h){ const R = XR.river, F = R && R.fp && R.fp.flood; if (!F || XR.tab !== "floodplain" || XR.fpShowFlood === false) return; const s = 2**(M.z - F.z);
+  const sx = (F.x0 - lon2x(M.lon, F.z))*s + w/2, sy = (F.y0 - lat2y(M.lat, F.z))*s + h/2; ctx.save(); ctx.imageSmoothingEnabled = false; ctx.drawImage(floodCanvas(F), sx, sy, F.W*F.st*s, F.H*F.st*s); ctx.restore(); }
+/* outline of the flood mask as GeoJSON polygons (cell edges traced into rings) */
+function floodGeoJSON(R){ const F = R.fp && R.fp.flood; if (!F) return null; const {W, H, mask, x0, y0, st, z} = F, inn = (i, j) => i >= 0 && j >= 0 && i < W && j < H && mask[j*W + i] === 1;
+  const next = new Map(), key = (i, j) => i + "," + j, addE = (a, b) => { const k = key(a[0], a[1]); (next.get(k) || next.set(k, []).get(k)).push(b); };
+  for (let j = 0; j < H; j++) for (let i = 0; i < W; i++){ if (!inn(i, j)) continue; if (!inn(i, j - 1)) addE([i, j], [i + 1, j]); if (!inn(i + 1, j)) addE([i + 1, j], [i + 1, j + 1]); if (!inn(i, j + 1)) addE([i + 1, j + 1], [i, j + 1]); if (!inn(i - 1, j)) addE([i, j + 1], [i, j]); }
+  const toLL = (i, j) => { const X = x0 + i*st, Y = y0 + j*st, n = Math.PI - 2*Math.PI*Y/(256*2**z); return [+(X/(256*2**z)*360 - 180).toFixed(6), +(180/Math.PI*Math.atan(Math.sinh(n))).toFixed(6)]; };
+  const rings = []; for (const [k0, list] of next){ while (list.length){ let cur = list.pop(), ring = [k0.split(",").map(Number)], guard = 0; const start = k0;
+      while (key(cur[0], cur[1]) !== start && guard++ < 5e6){ ring.push(cur); const l = next.get(key(cur[0], cur[1])); if (!l || !l.length) break; cur = l.pop(); }
+      ring.push(ring[0]); const simp = ring.filter((p, i) => i === 0 || i === ring.length - 1 || !((ring[i - 1][0] === p[0] && p[0] === ring[i + 1][0]) || (ring[i - 1][1] === p[1] && p[1] === ring[i + 1][1])));
+      if (simp.length > 3) rings.push(simp.map(p => toLL(p[0], p[1]))); } }
+  const area = r => { let a = 0; for (let i = 0; i + 1 < r.length; i++) a += r[i][0]*r[i + 1][1] - r[i + 1][0]*r[i][1]; return a/2; };
+  // traced outer boundaries come out clockwise in lon/lat and holes counter-clockwise; GeoJSON wants the reverse, so both are flipped.
+  // Each hole goes with the outer ring that contains its first point.
+  const sg = rings.map(area), outers = rings.filter((r, i) => sg[i] < 0).map(r => [r.slice().reverse()]), holes = rings.filter((r, i) => sg[i] > 0).map(r => r.slice().reverse());
+  const pip = (p, r) => { let c = false; for (let i = 0, j = r.length - 1; i < r.length; j = i++){ if ((r[i][1] > p[1]) !== (r[j][1] > p[1]) && p[0] < (r[j][0] - r[i][0])*(p[1] - r[i][1])/(r[j][1] - r[i][1]) + r[i][0]) c = !c; } return c; };
+  for (const hR of holes){ const o = outers.find(o => pip(hR[0], o[0])); if (o) o.push(hR); }
+  const fp = R.fp; return {type: "FeatureCollection", features: outers.map(poly => ({type: "Feature", properties: {river: R.name, kind: "quick-look flood extent", method: "height above nearest channel point, connected to the channel", flood_height_mode: fp.mode, flood_height_upstream_m: +fp.hUp.toFixed(2), flood_height_downstream_m: +fp.hDown.toFixed(2), area_exponent: fp.b, drainage_area: fp.area, dem: "AWS Terrain Tiles z" + F.z, cell_m: +F.cellM.toFixed(1), not_a_regulatory_flood_map: true}, geometry: {type: "Polygon", coordinates: poly}}))};
 }

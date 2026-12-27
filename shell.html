@@ -255,9 +255,9 @@ details.prov{margin-top:14px;border:1px solid var(--line);border-radius:12px;pad
 button.loading,label.loading,.chip.loading{position:relative;pointer-events:none;opacity:.85}
 button.loading::after,label.loading::after,.chip.loading::after{content:"";display:inline-block;width:12px;height:12px;margin-left:7px;vertical-align:-2px;border-radius:50%;border:2px solid currentColor;border-right-color:transparent;animation:rot .7s linear infinite}
 .xsearch.searching .xsi{animation:pulse 1s ease-in-out infinite;stroke:var(--acc2)}@keyframes pulse{50%{opacity:.35;transform:scale(.85)}}
-.xtiles-ld{position:absolute;right:10px;top:62px;z-index:4;font-size:11.5px;padding:4px 10px 4px 26px;border-radius:999px;background:var(--glass);border:1px solid var(--line2);color:var(--muted);opacity:0;transition:opacity .4s;pointer-events:none}
+.xtiles-ld{position:absolute;left:50%;transform:translateX(-50%);bottom:110px;z-index:4;font-size:11.5px;padding:4px 10px 4px 26px;border-radius:999px;background:var(--glass);border:1px solid var(--line2);color:var(--muted);opacity:0;transition:opacity .4s;pointer-events:none}
 .xtiles-ld.on{opacity:1}.xtiles-ld::before{content:"";position:absolute;left:9px;top:50%;width:10px;height:10px;margin-top:-6px;border-radius:50%;border:2px solid var(--acc2);border-right-color:transparent;animation:rot .8s linear infinite}
-@media (max-width:720px){.xtiles-ld{top:auto;bottom:62px;left:10px;right:auto}}
+@media (max-width:720px){.xtiles-ld{top:auto;bottom:62px;left:10px;right:auto;transform:none}}
 .subnav{position:sticky;top:57px;z-index:45;display:none;gap:4px;align-items:center;padding:6px 14px;background:rgba(6,9,13,.82);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-bottom:1px solid var(--line);overflow-x:auto;scrollbar-width:none}.subnav.on{display:flex}.subnav::-webkit-scrollbar{display:none}
 .subnav button{border:none;background:transparent;color:var(--muted);padding:6px 12px;border-radius:999px;font-size:13px;font-weight:500;white-space:nowrap}.subnav button.on{background:rgba(255,255,255,.1);color:#fff}.subnav .subimg{margin-left:auto;font-size:12px;color:var(--muted);white-space:nowrap;padding-left:12px}
 @media (max-width:720px){.subnav{top:53px;padding:6px 8px}.subnav .subimg{display:none}}
@@ -408,7 +408,7 @@ h2,h3,h4{font-family:"Space Grotesk",Inter,sans-serif;letter-spacing:-.01em}
 .xpanel.enter{animation:secIn .3s cubic-bezier(.2,.8,.2,1)}
 .xpanel h4{font-size:13px;text-transform:uppercase;letter-spacing:.07em;color:var(--muted);margin:16px 0 6px}.xpanel h4:first-child{margin-top:2px}
 #xMetric:empty{display:none}.xchart:empty{display:none}.xchart{background:rgba(0,0,0,.22);border-radius:14px;padding:4px;border:1px solid var(--line)}
-.xsvg path{transition:d .3s}.xsvg .cur{stroke:#fff;stroke-width:1.2;stroke-dasharray:3 3}
+.xsvg path{transition:d .3s}.xsvg .cur{stroke:#fff;stroke-width:1.2;stroke-dasharray:3 3}.xsvg .hov{stroke:#ffc400;stroke-width:1.4;pointer-events:none}.xsvg .hit{cursor:crosshair}
 table.grid{border-collapse:separate;border-spacing:0;width:100%;font-size:12.5px}table.grid th{position:sticky;top:0;background:#111820;color:var(--muted);font-weight:600;text-align:left;padding:7px 8px;font-size:11.5px;text-transform:uppercase;letter-spacing:.04em}table.grid td{padding:7px 8px;border-top:1px solid var(--line)}table.grid tr:hover td{background:rgba(255,255,255,.03)}table.grid tr.on td{background:rgba(56,211,230,.08)}
 .scroll{border-radius:12px;border:1px solid var(--line)}
 @media (max-width:720px){.xtabs{top:94px}.xwrap{padding:8px 8px 30px}.xmapbox{height:58vh;border-radius:18px}.xfloat{top:8px;left:8px;right:8px}.xsearch button{padding:9px 12px}}
@@ -452,6 +452,15 @@ table.grid{border-collapse:separate;border-spacing:0;width:100%;font-size:12.5px
 #dnvWrap{position:fixed;inset:0;z-index:300;background:#fff;color:#111;overflow:auto;display:flex;flex-direction:column}#dnvWrap .cvbar{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid #e3e6ea;flex-wrap:wrap;position:sticky;top:0;background:#fff;z-index:2}#dnvWrap select,#dnvWrap .note{color:#111}#dnvWrap .card{background:#f6f8fa;color:#111;border-color:#e3e6ea}#dnvWrap .chip{color:#222;border-color:#cfd6dd}#dnvWrap .chip.on{background:#1f6fd6;color:#fff}#dnvWrap .cvrow{display:flex;flex-wrap:wrap;gap:6px;align-items:center}#dnvWrap button.sm:not(.pri),#dnvWrap .btns button:not(.pri){background:#fff;color:#111;border:1px solid #cfd6dd}#dnvWrap select{background:#fff;color:#111;border:1px solid #cfd6dd;border-radius:8px;padding:6px 8px}#dnvWrap .cvl,#dnvWrap h4,#dnvWrap label{color:#333}#dnvWrap input[type=range]{accent-color:#1f6fd6}
 .chipbtn.x12hi{border-color:rgba(255,140,80,.7);box-shadow:0 0 0 1px rgba(255,140,80,.35) inset}#rvLib{scroll-margin-top:140px}#xStatus a{color:#ffb38a;text-decoration:none}
 .chipbtn.off{opacity:.65;text-decoration:line-through}
+
+/* tool tabs grouped by purpose (Dec 2026) */
+.xtabs.grp{display:flex;flex-wrap:wrap;gap:10px 18px;overflow:visible;position:static;padding:10px 12px!important;border:1px solid var(--line);border-radius:16px;background:rgba(255,255,255,.02)}
+.xtabs.grp .xtg{display:flex;flex-direction:column;gap:6px;min-width:0}
+.xtabs.grp .xtg>b{font:600 10.5px/1.2 "Space Grotesk",sans-serif;letter-spacing:.09em;text-transform:uppercase;color:var(--acc2,#43d9e8);padding-left:3px}
+.xtabs.grp .xtgb{display:flex;flex-wrap:wrap;gap:6px}
+.xtabhelp{font-size:12.5px;color:var(--muted);margin:-4px 4px 10px;min-height:1em}
+@media (max-width:900px){.xtabs.grp{flex-wrap:nowrap;overflow-x:auto;position:sticky;top:100px;border-radius:0;border:0;padding:6px 2px!important;gap:14px}.xtabs.grp .xtg{flex-direction:row;align-items:center;flex:none}.xtabs.grp .xtg>b{white-space:nowrap;font-size:9.5px;max-width:74px;white-space:normal}.xtabs.grp .xtgb{flex-wrap:nowrap}}
+@media (max-width:720px){.xtabs.grp{top:94px}}
 </style>
 </head>
 <body>
@@ -561,10 +570,12 @@ table.grid{border-collapse:separate;border-spacing:0;width:100%;font-size:12.5px
       <div id="x3-catchment" class="x3"></div>
     </div>
     <div class="xpanel" id="xp-floodplain" style="display:none">
-      <div class="row"><label>Flood height above channel (m)</label><input id="xFpH" type="number" min="0.5" step="0.5" value="5" style="width:90px"><button class="sm pri" id="xFpRun">Measure floodplain (selection)</button></div>
+      <div class="row"><label for="xFpH">Flood height above channel (m)<small class="fpsub"> at the downstream end</small></label><input id="xFpH" type="number" min="0.5" step="0.5" value="5" style="width:90px"></div>
+      <div class="row"><label for="xFpMode">Along the river</label><select id="xFpMode"><option value="scaled">Rises downstream with drainage area (recommended)</option><option value="const">Same height everywhere</option></select><label for="xFpB" class="fpb">exponent</label><input id="xFpB" class="fpb" type="number" min="0" max="1" step="0.05" value="0.3" style="width:70px" title="flood height ∝ (drainage area)^exponent; 0.3 is typical of flow depth vs. drainage area"></div>
+      <div class="row"><button class="sm pri" id="xFpRun">Measure floodplain (selection)</button><label class="chk"><input type="checkbox" id="xFpShow" checked> Show flood extent on the map</label><button class="sm" id="xFpGeo" disabled>⬇ Flood extent (GeoJSON)</button></div>
       <div id="xFpStats"></div>
       <h4>Floodplain and valley width</h4><div class="xchart" id="xcFp"></div>
-      <p class="note">At regular cross-sections the terrain is followed out from the channel on both sides until it rises more than the flood height (green: floodplain) or four times that (yellow: valley floor). Blue dots: channel width (measure widths in Channel geometry). Confinement = floodplain width ÷ channel width: below 2 confined, 2–10 partly confined, above 10 unconfined. Channel migration: use Temporal evolution.</p>
+      <p class="note"><b>Flood extent (blue on the map):</b> a quick look, not a regulatory flood map. Each piece of ground is compared with the nearest point of the channel; it floods if it is no higher than that point's flood height above the channel and is connected to the channel through flooded ground. With <i>Rises downstream</i>, the flood height grows with drainage area (height ∝ area<sup>exponent</sup>), so it is lower near the source and highest at the downstream end of the selection. Run <b>Catchment</b> first to use real drainage area, which steps up at each tributary; otherwise area is estimated from distance along the river.</p><p class="note">At regular cross-sections the terrain is followed out from the channel on both sides until it rises more than the flood height (green: floodplain) or four times that (yellow: valley floor). Blue dots: channel width (measure widths in Channel geometry). Confinement = floodplain width ÷ channel width: below 2 confined, 2–10 partly confined, above 10 unconfined. Channel migration: use Temporal evolution.</p>
       <div id="x3-floodplain" class="x3"></div>
     </div>
     <div class="xpanel" id="xp-delta" style="display:none">

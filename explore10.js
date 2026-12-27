@@ -300,7 +300,7 @@ function dnWire(el){
   if (q("dnLimb")) q("dnLimb").onchange = e => { o.limb = e.target.value; dnSaveOpt(); if (XR.dn && XR.dn.segs){ dnAngles(); dnSummary(); dnRender(); xmap.req(); } };
   if (q("dnLimbM")) q("dnLimbM").onchange = e => { o.limbM = Math.max(1, +e.target.value || 100); dnSaveOpt(); if (XR.dn && XR.dn.segs){ dnAngles(); dnSummary(); dnRender(); xmap.req(); } };
   if (q("dnSnap")) q("dnSnap").onchange = e => { o.snapM = Math.max(1, +e.target.value || 30); reb(); };
-  if (q("dnApex")) q("dnApex").onclick = () => { XR.dnMode = "apex"; toast("Tap the apex: where the feeder channel first splits", 4000); };
+  if (q("dnApex")) q("dnApex").onclick = () => { XR.dnMode = "apex"; xmap.req(); toast("Tap the apex: where the feeder channel first splits", 4000); };
   if (q("dnW")) q("dnW").onclick = dnMeasureWidths; if (q("dnZ")) q("dnZ").onclick = dnElevation;
   if (q("dnSave")) q("dnSave").onclick = () => { const N = XR.dn; XR.dnList = XR.dnList.filter(x => x.name !== N.name); XR.dnList.push(dnSnapshot(N)); dnRender(); toast("Added to the network comparison"); };
   if (q("dnFig")) q("dnFig").onclick = () => exportDialog({name: XR.dn.name + "_network", title: "the channel-network figure", journalOpt: false, svg: () => dnFigure()});

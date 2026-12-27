@@ -29,3 +29,8 @@
 - **Code structure.** The app is one file built from modules that share a scope; a modular rewrite with unit tests per function is not done. The in-app self-test covers the core maths.
 - **Antimeridian** rivers and networks (crossing ±180°) are not tested.
 - **Same scale across a batch** (fixed reach length and sample step) and a common colour scale across compared rivers are not yet options.
+
+## Flood extent (Dec 2026)
+- The flood extent is a terrain screening (height above the nearest channel point), not a hydraulic model: no discharge, roughness, levees, culverts or backwater. Very flat terrain (coastal bayous) floods widely at small heights; the lateral search is capped at the corridor width.
+- Without a Catchment run, drainage area is estimated from distance along the river (Hack's law), so the flood height rises smoothly instead of stepping at tributaries.
+- Joined trace gaps are straight lines; check them on the map (Edit trace can redraw them).
