@@ -467,7 +467,7 @@ table.grid{border-collapse:separate;border-spacing:0;width:100%;font-size:12.5px
 <body>
 <div class="app">
 <header>
-  <div class="logo" id="logoHome"><i></i><span>Earthform <b>Lens</b></span><small class="appver" title="App version">v27 Dec 2026</small></div>
+  <div class="logo" id="logoHome"><i></i><span>Earthform <b>Lens</b></span><small class="appver" title="App version">v27 Dec 2026 (b)</small></div>
   <nav class="seg"><button data-ws="explore"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg><span>Explore</span></button><button data-ws="analyze"><svg viewBox="0 0 24 24"><path d="M3 17c3 0 3-10 6-10s3 10 6 10 3-10 6-10"/></svg><span>Analyze</span></button><button data-ws="compare"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="7" height="14" rx="1.5"/><rect x="14" y="5" width="7" height="14" rx="1.5"/></svg><span>Compare</span></button><button data-ws="report"><svg viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6z"/><path d="M9 12h7M9 16h7M9 8h3"/></svg><span>Report</span></button></nav>
   <button class="sm ghost" id="btnOpen">＋ Open image</button>
 </header>
@@ -8278,9 +8278,12 @@ async function resolveSel(sel){
     if (rel) return {...sel, osm_type: "relation", osm_id: rel.id, name: (rel.tags && (rel.tags["name:en"] || rel.tags.name)) || sel.name}; } catch(_){}
   return {...sel, localName: local};
 }
+function cumAt(P, i){ let d = 0; for (let k = 1; k <= i; k++) d += hav(P[k-1], P[k]); return d; }
 function assembleMain(ways){
   // directed node graph (OSM waterways are drawn in the direction of flow)
-  const main = ways.filter(w => w.role !== "side_stream" && w.role !== "tributary" && w.role !== "spring" || ways.every(v => v.role === "side_stream"));
+  // canals, ditches and drains in a river relation are not the river (they can lead the trace away and back); kept only if nothing else is mapped
+  const art = w => /^(canal|ditch|drain)$/.test((w.tags && w.tags.waterway) || ""), natural = ways.filter(w => !art(w)), base = natural.length ? natural : ways;
+  const main = base.filter(w => w.role !== "side_stream" && w.role !== "tributary" && w.role !== "spring" || base.every(v => v.role === "side_stream"));
   const coord = new Map(), out = new Map(), indeg = new Map(), add = (a, b) => { let o = out.get(a); if (!o) out.set(a, o = []); if (o.includes(b)) return; o.push(b); indeg.set(b, (indeg.get(b) || 0) + 1); };
   for (const w of main){ if (!w.nodes || w.nodes.length !== w.geom.length) w.nodes = w.geom.map(p => p[0].toFixed(7) + "," + p[1].toFixed(7));
     for (let i = 0; i < w.nodes.length; i++){ coord.set(w.nodes[i], w.geom[i]); if (!indeg.has(w.nodes[i])) indeg.set(w.nodes[i], 0); }
@@ -8357,12 +8360,24 @@ async function loadRiverInner(sel0, tok){
   const roles = new Map(); for (const r of rels) if (r.members) for (const m of r.members) if (m.type === "way" && !roles.has(m.ref)) roles.set(m.ref, m.role || "");
   const memberWays = els.filter(e => e.type === "way" && e.geometry && e.geometry.length > 1);
   if (!memberWays.length) throw new Error(`OpenStreetMap returned no lines for “${esc(sel.name || sel0.name)}” (${els.length} items). Try another result in the list, or the local name.`);
-  const ways = memberWays.map(w => ({id: w.id, role: roles.has(w.id) ? roles.get(w.id) : "", nodes: w.nodes && w.nodes.length === w.geometry.length ? w.nodes : w.geometry.map(g => g.lat.toFixed(7) + "," + g.lon.toFixed(7)), geom: w.geometry.map(g => [g.lat, g.lon])}));
+  const ways = memberWays.map(w => ({id: w.id, tags: w.tags || {}, role: roles.has(w.id) ? roles.get(w.id) : "", nodes: w.nodes && w.nodes.length === w.geometry.length ? w.nodes : w.geometry.map(g => g.lat.toFixed(7) + "," + g.lon.toFixed(7)), geom: w.geometry.map(g => [g.lat, g.lon])}));
   const A = assembleMain(ways);
-  // flow direction check with the terrain: the source end should be higher. Decides when the mapped directions disagree; overrides them only for a clear uphill trace.
-  try { const endZ = async pts => { const v = []; for (const p of pts){ const z = 11, X = lon2x(p[1], z), Y = lat2y(p[0], z), t = await demTile(z, Math.floor(X/256), Math.floor(Y/256)); if (t){ const e = t[(Math.floor(Y) & 255)*256 + (Math.floor(X) & 255)]; if (Number.isFinite(e) && e > -500) v.push(e); } } return v.length ? median(v) : NaN; };
-    const n = A.pts.length, m = Math.max(1, Math.min(5, Math.floor(n/20))), zA = await endZ(A.pts.slice(0, m)), zB = await endZ(A.pts.slice(n - m)), dz = zA - zB;
-    if (Number.isFinite(dz) && (A.orientUnsure ? dz < -2 : dz < -30)){ A.pts.reverse(); A.nodes.reverse(); A.nodeIdx = new Map(A.nodes.map((nd, i) => [nd, i])); A.flipped = true; } } catch(e){ console.warn("orientation check", e); }
+  // terrain check along the trace: the source end should be the high end (decides when mapped directions disagree, overrides them only for a clear uphill
+  // trace), and a trace that climbs again after its lowest point (or before its highest) has wandered onto a side line, so that part is trimmed off
+  try { const cum = [0]; for (let i = 1; i < A.pts.length; i++) cum.push(cum[i-1] + hav(A.pts[i-1], A.pts[i])); const Ltot = cum[cum.length - 1], zz = Ltot > 500 ? 9 : Ltot > 150 ? 10 : 11;
+    const N = Math.min(240, A.pts.length), idx = []; for (let j = 0, i = 0; j < N; j++){ const t = Ltot*j/(N - 1); while (i < A.pts.length - 1 && cum[i] < t) i++; idx.push(i); }
+    const raw = []; for (const i of idx){ const p = A.pts[i], X = lon2x(p[1], zz), Y = lat2y(p[0], zz), t = await demTile(zz, Math.floor(X/256), Math.floor(Y/256)); const e = t ? t[(Math.floor(Y) & 255)*256 + (Math.floor(X) & 255)] : NaN; raw.push(Number.isFinite(e) && e > -500 ? e : NaN); }
+    const zs = raw.map((_, j) => { const w = raw.slice(Math.max(0, j - 3), j + 4).filter(Number.isFinite); return w.length ? median(w) : NaN; });
+    if (zs.filter(Number.isFinite).length > .6*N){ const fin = zs.map((v, j) => [v, j]).filter(x => Number.isFinite(x[0])), zA = median(fin.slice(0, 3).map(x => x[0])), zB = median(fin.slice(-3).map(x => x[0])), dz = zA - zB;
+      const flip = () => { A.pts.reverse(); A.nodes.reverse(); idx.reverse(); for (let j = 0; j < idx.length; j++) idx[j] = A.pts.length - 1 - idx[j]; zs.reverse(); raw.reverse(); A.flipped = !A.flipped; };
+      if (A.orientUnsure ? dz < -2 : dz < -30) flip();
+      const f2 = zs.map((v, j) => [v, j]).filter(x => Number.isFinite(x[0])); let jMin = f2[0], jMax = f2[0]; for (const x of f2){ if (x[0] < jMin[0]) jMin = x; if (x[0] > jMax[0]) jMax = x; }
+      const fall = jMax[0] - jMin[0], thr = Math.max(25, .08*fall); let cut0 = 0, cut1 = A.pts.length - 1;
+      const tail = f2.filter(x => x[1] > jMin[1]), head = f2.filter(x => x[1] < jMax[1]);
+      if (tail.length && Math.max(...tail.map(x => x[0])) - jMin[0] > thr && jMin[1] < N - 1){ let jb = jMin[1]; for (let j = Math.max(0, jMin[1] - 4); j <= Math.min(N - 1, jMin[1] + 4); j++) if (Number.isFinite(raw[j]) && raw[j] <= raw[jb] + 1 && j > jb) jb = j; else if (Number.isFinite(raw[j]) && raw[j] < raw[jb]) jb = j; cut1 = idx[jb]; }
+      if (head.length && jMax[0] - Math.min(...head.map(x => x[0])) > thr && jMax[1] > 0 && jMax[1] < jMin[1]) cut0 = idx[jMax[1]];
+      if ((cut0 > 0 || cut1 < A.pts.length - 1) && cut1 - cut0 > 10 && cum.length){ const kept = Math.abs(cumAt(A.pts, cut1) - cumAt(A.pts, cut0)); if (kept > .3*Ltot){ A.trimmedKm = Ltot - kept; A.pts = A.pts.slice(cut0, cut1 + 1); A.nodes = A.nodes.slice(cut0, cut1 + 1); } }
+      A.nodeIdx = new Map(A.nodes.map((nd, i) => [nd, i])); } } catch(e){ console.warn("terrain check", e); }
   chk();
   XR.preview = A.pts; xmap.fit(A.pts); xmap.req(); // show the course straight away
   const name = (relTag && relTag.tags && (relTag.tags["name:en"] || relTag.tags.name)) || sel.name || sel.display_name.split(",")[0];
@@ -8376,7 +8391,7 @@ async function loadRiverInner(sel0, tok){
   XR.river = R; XR.preview = null; XR.pos = 0; XR.sel = null; XR.reachKm = 0; buildReaches(R); xmap.fit(R.main); renderX();
   stepStart("facts"); actSet("wd", "Loading river facts from Wikidata…"); const wdP = loadWikidata(R).finally(() => actEnd("wd")).then(() => { stepDone("facts", R.wd ? "Wikidata" : "none listed"); if (XR.river === R) renderX(); }).catch(e => { console.warn("wikidata", e); stepDone("facts", "unavailable"); });
   // tributaries, distributaries and dams: a second, separate request so a slow answer can't lose the river itself
-  xstatus(`Course loaded (${memberWays.length} pieces). Finding tributaries and dams…`, "busy"); stepDone("course", `${memberWays.length} pieces${A.gaps.length ? `, ${A.gaps.length} gap${A.gaps.length > 1 ? "s" : ""} joined (${A.gaps.map(g => nf(g.km, 1) + " km").join(", ")})` : ""}${A.cover < .7 ? ` · trace covers ${nf(100*A.cover, 0)} % of the mapped channel` : ""}${A.flipped ? " · flow direction set from the terrain" : ""}`); stepStart("tribs");
+  xstatus(`Course loaded (${memberWays.length} pieces). Finding tributaries and dams…`, "busy"); stepDone("course", `${memberWays.length} pieces${A.gaps.length ? `, ${A.gaps.length} gap${A.gaps.length > 1 ? "s" : ""} joined (${A.gaps.map(g => nf(g.km, 1) + " km").join(", ")})` : ""}${A.cover < .7 ? ` · trace covers ${nf(100*A.cover, 0)} % of the mapped channel` : ""}${A.flipped ? " · flow direction set from the terrain" : ""}${A.trimmedKm > .05 ? ` · ${nf(A.trimmedKm, 1)} km that ran back uphill along a side line left out` : ""}`); stepStart("tribs");
   let around = {elements: []};
   try { around = await overpass(aroundQuery(isRel ? `${relSet(sel.osm_id)}way(r.rr)->.w;` : `way(id:${memberWays.map(w => w.id).join(",")})->.w;`)); } catch(e){ console.warn(e); xstatus("Tributaries could not be loaded (" + esc(e.message) + "); showing the river alone.", "err"); }
   chk(); const tribWays = (around.elements || []).filter(e => e.type === "way" && e.geometry && e.nodes && !roles.has(e.id) && !(e.tags && /dam|weir/.test(e.tags.waterway || "")));
