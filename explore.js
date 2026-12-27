@@ -352,24 +352,41 @@ function assembleMain(ways){
     let end = coord.keys().next().value, bd = -1; for (const [n, d] of best) if (d > bd){ bd = d; end = n; }
     const path = []; for (let n = end; n != null; n = prev.get(n)) path.push(n); return {path: path.reverse(), L: Math.max(bd, 0)};
   };
+  // pieces of channel that touch, whatever direction they were drawn in
+  const adj = new Map(), lk = (a, b, w, gap) => { (adj.get(a) || adj.set(a, []).get(a)).push({n: b, w, gap}); (adj.get(b) || adj.set(b, []).get(b)).push({n: a, w, gap}); };
+    const seen = new Set(); for (const w of main) for (let i = 0; i + 1 < w.nodes.length; i++){ const a = w.nodes[i], b = w.nodes[i+1], k = a < b ? a + "|" + b : b + "|" + a; if (a === b || seen.has(k)) continue; seen.add(k); lk(a, b, len(a, b), false); }
+    // connected pieces, their length and their loose ends
+    const comp = new Map(), pieces = []; for (const s0 of adj.keys()){ if (comp.has(s0)) continue; const id = pieces.length, qq = [s0]; comp.set(s0, id); let Lc = 0; const ends = [];
+      for (let i = 0; i < qq.length; i++){ const n = qq[i], e = adj.get(n); if (e.length === 1) ends.push(n); for (const x of e){ Lc += x.w/2; if (!comp.has(x.n)){ comp.set(x.n, id); qq.push(x.n); } } } pieces.push({id, L: Lc, ends, any: s0}); }
   let P = longest(); const gaps = [];
   // join larger gaps (reservoirs, unmapped stretches): continue past the mouth to the nearest unused start within 25 km, or before the source from the nearest unused end, while that adds real channel
   for (let it = 0; it < 8; it++){ const on = new Set(P.path), head = P.path[0], tail = P.path[P.path.length - 1]; let cand = null;
     for (const n of coord.keys()){ if (on.has(n)) continue;
-      if (!indeg.get(n)){ const d = hav(coord.get(tail), coord.get(n)); if (d < 25 && (!cand || d < cand.d)) cand = {d, a: tail, b: n}; }
-      if (!outdeg(n)){ const d = hav(coord.get(n), coord.get(head)); if (d < 25 && (!cand || d < cand.d)) cand = {d, a: n, b: head}; } }
+      if (!indeg.get(n) && comp.get(n) !== comp.get(tail)){ const d = hav(coord.get(tail), coord.get(n)); if (d < 25 && (!cand || d < cand.d)) cand = {d, a: tail, b: n}; }
+      if (!outdeg(n) && comp.get(n) !== comp.get(head)){ const d = hav(coord.get(n), coord.get(head)); if (d < 25 && (!cand || d < cand.d)) cand = {d, a: n, b: head}; } }
     if (!cand) break; add(cand.a, cand.b); const P2 = longest();
     if (P2.L > P.L + 1.5*cand.d + .5){ P = P2; gaps.push({km: cand.d, at: coord.get(cand.a)}); } else { out.get(cand.a).pop(); indeg.set(cand.b, indeg.get(cand.b) - 1); break; } }
-  // last resort when flow directions are mostly inconsistent: longest undirected path within the largest connected piece
-  if (P.L < .5*mapped){ const adj = new Map(), lk = (a, b) => (adj.get(a) || adj.set(a, []).get(a)).push(b); for (const [a, os] of out) for (const b of os){ lk(a, b); lk(b, a); }
-    const comp = new Map(); let bestC = null, bestL = -1;
-    for (const s of coord.keys()){ if (comp.has(s)) continue; const id = s, qq = [s]; comp.set(s, id); let Lc = 0; for (let i = 0; i < qq.length; i++) for (const m of adj.get(qq[i]) || []){ Lc += len(qq[i], m)/2; if (!comp.has(m)){ comp.set(m, id); qq.push(m); } } if (Lc > bestL){ bestL = Lc; bestC = s; } }
-    const far = s => { const dist = new Map([[s, 0]]), pr = new Map(), qq = [s]; let f = s; for (let i = 0; i < qq.length; i++){ const n = qq[i]; for (const m of adj.get(n) || []) if (!dist.has(m)){ dist.set(m, dist.get(n) + len(n, m)); pr.set(m, n); qq.push(m); if (dist.get(m) > dist.get(f)) f = m; } } return {f, dist, pr}; };
-    const a = far(bestC), b = far(a.f); if (b.dist.get(b.f) > 1.3*P.L){ let path = []; for (let n = b.f; n != null; n = b.pr.get(n)) path.push(n);
-      let fw = 0; for (let i = 0; i + 1 < path.length; i++){ if ((out.get(path[i]) || []).includes(path[i+1])) fw++; else if ((out.get(path[i+1]) || []).includes(path[i])) fw--; } if (fw < 0) path.reverse();
-      P = {path, L: b.dist.get(b.f)}; } }
+  // second opinion that ignores the drawn direction (OpenStreetMap ways are often drawn against the flow): join the separate pieces, then take the
+  // longest route between two ends of the joined channel (double sweep of shortest paths). Used when it is clearly longer than the directed trace.
+  let orientUnsure = false;
+  {
+    const total = pieces.reduce((t, c) => t + c.L, 0), big = pieces.filter(c => c.L >= Math.max(1, .01*total));
+    const dijk = src => { const dist = new Map([[src, 0]]), pr = new Map(), H = [[0, src]], push = it => { H.push(it); let i = H.length - 1; while (i > 0){ const p = (i - 1) >> 1; if (H[p][0] <= H[i][0]) break; [H[p], H[i]] = [H[i], H[p]]; i = p; } }, pop = () => { const top = H[0], last = H.pop(); if (H.length){ H[0] = last; let i = 0; for (;;){ const l = 2*i + 1, r = l + 1; let m = i; if (l < H.length && H[l][0] < H[m][0]) m = l; if (r < H.length && H[r][0] < H[m][0]) m = r; if (m === i) break; [H[m], H[i]] = [H[i], H[m]]; i = m; } } return top; };
+      let far = src; while (H.length){ const [d, n] = pop(); if (d > dist.get(n)) continue; if (d > dist.get(far)) far = n; for (const x of adj.get(n) || []){ const nd = d + x.w; if (nd < (dist.has(x.n) ? dist.get(x.n) : Infinity)){ dist.set(x.n, nd); pr.set(x.n, n); push([nd, x.n]); } } } return {far, dist, pr}; };
+    // the two farthest points of each piece count as its ends too (a side channel joining at the very end hides a loose end)
+    for (const c of big){ const t1 = dijk(c.any), t2 = dijk(t1.far); for (const n of [t1.far, t2.far]) if (!c.ends.includes(n)) c.ends.push(n); }
+    // join pieces end to end, nearest pairs first, up to 25 km apart (reservoirs, unmapped stretches); stray fragments under 1 km are left out
+    if (big.length > 1 && big.length < 600){ const pairs = []; for (let i = 0; i < big.length; i++) for (let j = i + 1; j < big.length; j++) for (const u of big[i].ends) for (const v of big[j].ends){ const d = hav(coord.get(u), coord.get(v)); if (d < 25) pairs.push([d, u, v, big[i].id, big[j].id]); }
+      pairs.sort((x, y) => x[0] - y[0]); const par = pieces.map((_, i) => i), f = i => par[i] === i ? i : (par[i] = f(par[i]));
+      for (const [d, u, v, ci, cj] of pairs){ const a = f(ci), b = f(cj); if (a === b) continue; par[a] = b; lk(u, v, d, true); } }
+    const startP = big.length ? big.reduce((m, c) => c.L > m.L ? c : m, big[0]) : pieces[0];
+    if (startP){ const s1 = dijk(startP.ends[0] ?? startP.any), s2 = dijk(s1.far), UL = s2.dist.get(s2.far);
+      if (UL > 1.1*P.L){ const path = []; for (let n = s2.far; n != null; n = s2.pr.get(n)) path.push(n);
+        let fw = 0; const ugaps = []; for (let i = 0; i + 1 < path.length; i++){ const a = path[i], b = path[i+1], e = (adj.get(a) || []).find(x => x.n === b); if (e && e.gap){ ugaps.push({km: e.w, at: coord.get(a)}); continue; } const w = e ? e.w : 0; if ((out.get(a) || []).includes(b)) fw += w; else if ((out.get(b) || []).includes(a)) fw -= w; }
+        if (fw < 0) path.reverse(); orientUnsure = Math.abs(fw) < .3*UL;
+        P = {path, L: UL}; gaps.length = 0; gaps.push(...ugaps); } } }
   const path = P.path, nodeIdx = new Map(path.map((n, i) => [n, i]));
-  return {pts: path.map(n => coord.get(n)), nodes: path, nodeIdx, coord, coordKeys: typeof path[0] === "string", gaps, mapped, cover: mapped ? Math.min(1, P.L/mapped) : 1};
+  return {pts: path.map(n => coord.get(n)), nodes: path, nodeIdx, coord, coordKeys: typeof path[0] === "string", gaps, mapped, cover: mapped ? Math.min(1, P.L/mapped) : 1, orientUnsure};
 }
 async function loadRiver(sel0){
   XR.river = null; XR.sel = null; XR.range = null; XR.preview = null; renderX(); xstatus("Finding the river in OpenStreetMap…", "busy"); stepReset(); stepStart("find", sel0.name);
@@ -393,6 +410,11 @@ async function loadRiverInner(sel0, tok){
   if (!memberWays.length) throw new Error(`OpenStreetMap returned no lines for “${esc(sel.name || sel0.name)}” (${els.length} items). Try another result in the list, or the local name.`);
   const ways = memberWays.map(w => ({id: w.id, role: roles.has(w.id) ? roles.get(w.id) : "", nodes: w.nodes && w.nodes.length === w.geometry.length ? w.nodes : w.geometry.map(g => g.lat.toFixed(7) + "," + g.lon.toFixed(7)), geom: w.geometry.map(g => [g.lat, g.lon])}));
   const A = assembleMain(ways);
+  // flow direction check with the terrain: the source end should be higher. Decides when the mapped directions disagree; overrides them only for a clear uphill trace.
+  try { const endZ = async pts => { const v = []; for (const p of pts){ const z = 11, X = lon2x(p[1], z), Y = lat2y(p[0], z), t = await demTile(z, Math.floor(X/256), Math.floor(Y/256)); if (t){ const e = t[(Math.floor(Y) & 255)*256 + (Math.floor(X) & 255)]; if (Number.isFinite(e) && e > -500) v.push(e); } } return v.length ? median(v) : NaN; };
+    const n = A.pts.length, m = Math.max(1, Math.min(5, Math.floor(n/20))), zA = await endZ(A.pts.slice(0, m)), zB = await endZ(A.pts.slice(n - m)), dz = zA - zB;
+    if (Number.isFinite(dz) && (A.orientUnsure ? dz < -2 : dz < -30)){ A.pts.reverse(); A.nodes.reverse(); A.nodeIdx = new Map(A.nodes.map((nd, i) => [nd, i])); A.flipped = true; } } catch(e){ console.warn("orientation check", e); }
+  chk();
   XR.preview = A.pts; xmap.fit(A.pts); xmap.req(); // show the course straight away
   const name = (relTag && relTag.tags && (relTag.tags["name:en"] || relTag.tags.name)) || sel.name || sel.display_name.split(",")[0];
   const R = {name, osm: isRel ? "relation/" + sel.osm_id : sel0.osm_type + "/" + sel0.osm_id, wikidata: relTag && relTag.tags && relTag.tags.wikidata, main: A.pts, cum: withCum(A.pts), side: [], tribs: [], dams: [], prof: null, reaches: null, wd: null, nodeIdx: A.nodeIdx};
@@ -405,7 +427,7 @@ async function loadRiverInner(sel0, tok){
   XR.river = R; XR.preview = null; XR.pos = 0; XR.sel = null; XR.reachKm = 0; buildReaches(R); xmap.fit(R.main); renderX();
   stepStart("facts"); actSet("wd", "Loading river facts from Wikidata…"); const wdP = loadWikidata(R).finally(() => actEnd("wd")).then(() => { stepDone("facts", R.wd ? "Wikidata" : "none listed"); if (XR.river === R) renderX(); }).catch(e => { console.warn("wikidata", e); stepDone("facts", "unavailable"); });
   // tributaries, distributaries and dams: a second, separate request so a slow answer can't lose the river itself
-  xstatus(`Course loaded (${memberWays.length} pieces). Finding tributaries and dams…`, "busy"); stepDone("course", `${memberWays.length} pieces${A.gaps.length ? `, ${A.gaps.length} gap${A.gaps.length > 1 ? "s" : ""} joined (${A.gaps.map(g => nf(g.km, 1) + " km").join(", ")})` : ""}${A.cover < .7 ? ` · trace covers ${nf(100*A.cover, 0)} % of the mapped channel` : ""}`); stepStart("tribs");
+  xstatus(`Course loaded (${memberWays.length} pieces). Finding tributaries and dams…`, "busy"); stepDone("course", `${memberWays.length} pieces${A.gaps.length ? `, ${A.gaps.length} gap${A.gaps.length > 1 ? "s" : ""} joined (${A.gaps.map(g => nf(g.km, 1) + " km").join(", ")})` : ""}${A.cover < .7 ? ` · trace covers ${nf(100*A.cover, 0)} % of the mapped channel` : ""}${A.flipped ? " · flow direction set from the terrain" : ""}`); stepStart("tribs");
   let around = {elements: []};
   try { around = await overpass(aroundQuery(isRel ? `${relSet(sel.osm_id)}way(r.rr)->.w;` : `way(id:${memberWays.map(w => w.id).join(",")})->.w;`)); } catch(e){ console.warn(e); xstatus("Tributaries could not be loaded (" + esc(e.message) + "); showing the river alone.", "err"); }
   chk(); const tribWays = (around.elements || []).filter(e => e.type === "way" && e.geometry && e.nodes && !roles.has(e.id) && !(e.tags && /dam|weir/.test(e.tags.waterway || "")));
